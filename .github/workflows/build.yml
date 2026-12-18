@@ -68,10 +68,11 @@ jobs:
               <application
                   android:label="3Tab Browser"
                   android:usesCleartextTraffic="true"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
+                      android:windowSoftInputMode="adjustResize"
                       android:configChanges="orientation|screenSize|keyboardHidden">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
@@ -85,8 +86,13 @@ jobs:
           package com.example.tabs
 
           import android.app.Activity
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
           import android.os.Bundle
+          import android.view.Gravity
           import android.view.View
+          import android.view.ViewGroup
           import android.view.inputmethod.EditorInfo
           import android.webkit.WebView
           import android.webkit.WebViewClient
@@ -96,108 +102,453 @@ jobs:
           import androidx.webkit.WebViewFeature
 
           class MainActivity : Activity() {
-              private val views = ArrayList<WebView>()
-              private val extOn = booleanArrayOf(false, false, false)
-              private var cur = 0
+              private val views = arrayOfNulls<WebView>(4)
+              private val bodies = ArrayList<FrameLayout>()
+              private val holders = ArrayList<TextView>()
+              private val dots = ArrayList<TextView>()
+              private val chips = ArrayList<TextView>()
+              private val extBtns = ArrayList<Button>()
+              private val extOn = BooleanArray(4)
+              private val colors = intArrayOf(c("#4F8CFF"), c("#34C77B"), c("#FF9F43"), c("#A855F7"))
+              private val dark = c("#0B0D17")
+              private val panel = c("#171A2B")
+              private val card = c("#2A2D45")
+              private val green = c("#1FBF8F")
+              private var multi = false
+              private var zoomed = -1
+              private var page = 0
+
               private lateinit var urlBox: EditText
+              private lateinit var pill: TextView
+              private lateinit var browserPage: LinearLayout
+              private lateinit var extPage: LinearLayout
+              private lateinit var navBrowser: Button
+              private lateinit var navExt: Button
+              private lateinit var zoomLayer: LinearLayout
+              private lateinit var zoomBody: FrameLayout
+              private lateinit var zoomUrl: EditText
+              private lateinit var zoomTitle: TextView
+              private lateinit var codeBox: EditText
+              private lateinit var extAll: Button
 
-              private val extScript = "document.body.style.border='8px solid orange';"
+              private fun c(s: String): Int = Color.parseColor(s)
 
-              private fun btn(t: String, f: () -> Unit) = Button(this).apply {
-                  text = t
-                  isAllCaps = false
-                  setOnClickListener { f() }
-                  layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun shape(fill: Int, r: Int, stroke: Int = 0): GradientDrawable {
+                  val g = GradientDrawable()
+                  g.setColor(fill)
+                  g.cornerRadius = dp(r).toFloat()
+                  if (stroke != 0) g.setStroke(dp(1), stroke)
+                  return g
+              }
+
+              private fun lp(w: Int, h: Int, wt: Float, m: Int): LinearLayout.LayoutParams {
+                  val p = LinearLayout.LayoutParams(w, h, wt)
+                  p.setMargins(dp(m), dp(m), dp(m), dp(m))
+                  return p
+              }
+
+              private fun button(t: String, wt: Float, h: Int, size: Float, color: Int, fill: Int, f: () -> Unit): Button {
+                  val b = Button(this)
+                  b.text = t
+                  b.isAllCaps = false
+                  b.setTextColor(color)
+                  b.textSize = size
+                  b.background = shape(fill, 10, color)
+                  b.minWidth = 0
+                  b.minimumWidth = 0
+                  b.minHeight = 0
+                  b.minimumHeight = 0
+                  b.setPadding(dp(6), 0, dp(6), 0)
+                  b.setOnClickListener { f() }
+                  val w = if (wt == 0f) -2 else 0
+                  b.layoutParams = lp(w, dp(h), wt, 2)
+                  return b
+              }
+
+              private fun input(hint: String): EditText {
+                  val e = EditText(this)
+                  e.hint = hint
+                  e.setHintTextColor(Color.GRAY)
+                  e.setTextColor(Color.WHITE)
+                  e.textSize = 14f
+                  e.setSingleLine()
+                  e.background = shape(card, 22)
+                  e.setPadding(dp(16), 0, dp(16), 0)
+                  e.imeOptions = EditorInfo.IME_ACTION_GO
+                  return e
+              }
+
+              private fun toUrl(t0: String): String {
+                  val t = t0.trim()
+                  if (t.isEmpty()) return "https://www.google.com"
+                  return when {
+                      t.startsWith("http") -> t
+                      t.contains(".") && !t.contains(" ") -> "https://$t"
+                      else -> "https://www.google.com/search?q=" + java.net.URLEncoder.encode(t, "UTF-8")
+                  }
               }
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
-                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  val tabs = LinearLayout(this)
-                  val tools = LinearLayout(this)
-                  val frame = FrameLayout(this)
-                  urlBox = EditText(this).apply {
-                      hint = "URL or search"
-                      setSingleLine()
-                      imeOptions = EditorInfo.IME_ACTION_GO
-                      layoutParams = LinearLayout.LayoutParams(0, -2, 3f)
-                  }
-
-                  val multi = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+                  window.statusBarColor = dark
+                  multi = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
                   if (!multi) Toast.makeText(this,
                       "Update Android System WebView in Play Store", Toast.LENGTH_LONG).show()
 
-                  for (i in 0..2) {
-                      val w = WebView(this)
-                      if (multi) WebViewCompat.setProfile(w, "tab${i + 1}")
-                      w.settings.javaScriptEnabled = true
-                      w.settings.domStorageEnabled = true
-                      w.webViewClient = object : WebViewClient() {
-                          override fun onPageFinished(v: WebView, url: String?) {
-                              if (extOn[i]) v.evaluateJavascript(extScript, null)
-                              if (i == cur) urlBox.setText(url)
-                          }
-                      }
-                      w.loadUrl("https://www.google.com")
-                      frame.addView(w)
-                      views.add(w)
-                      tabs.addView(btn("Tab ${i + 1}") { show(i) })
-                  }
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setBackgroundColor(dark)
 
-                  fun go() {
-                      var t = urlBox.text.toString().trim()
-                      if (t.isEmpty()) return
-                      t = when {
-                          t.startsWith("http") -> t
-                          t.contains(".") && !t.contains(" ") -> "https://$t"
-                          else -> "https://www.google.com/search?q=" + java.net.URLEncoder.encode(t, "UTF-8")
-                      }
-                      views[cur].loadUrl(t)
-                  }
-                  urlBox.setOnEditorActionListener { _, _, _ -> go(); true }
+                  buildBrowserPage()
+                  buildExtPage()
+                  buildZoom()
 
-                  tools.addView(urlBox)
-                  tools.addView(btn("Go") { go() })
-                  tools.addView(btn("Clear") { clearCur() })
-                  tools.addView(btn("Ext") {
-                      extOn[cur] = !extOn[cur]
-                      Toast.makeText(this, "Ext Tab${cur + 1}: ${extOn[cur]}", Toast.LENGTH_SHORT).show()
-                      views[cur].reload()
-                  })
-                  tools.addView(btn("ExtAll") {
-                      val s = !extOn.all { it }
-                      for (k in 0..2) extOn[k] = s
-                      Toast.makeText(this, "Ext all tabs: $s", Toast.LENGTH_SHORT).show()
-                      views.forEach { it.reload() }
-                  })
+                  val content = FrameLayout(this)
+                  content.addView(browserPage)
+                  content.addView(extPage)
+                  content.addView(zoomLayer)
+                  root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
 
-                  root.addView(tabs)
-                  root.addView(tools)
-                  root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+                  val nav = LinearLayout(this)
+                  nav.setBackgroundColor(panel)
+                  nav.setPadding(dp(8), dp(6), dp(8), dp(6))
+                  navBrowser = button("Browser", 1f, 44, 14f, Color.WHITE, panel) { showPage(0) }
+                  navExt = button("Extensions", 1f, 44, 14f, Color.WHITE, panel) { showPage(1) }
+                  nav.addView(navBrowser)
+                  nav.addView(navExt)
+                  root.addView(nav)
+
                   setContentView(root)
-                  show(0)
+                  showPage(0)
               }
 
-              private fun show(i: Int) {
-                  cur = i
-                  views.forEachIndexed { k, v -> v.visibility = if (k == i) View.VISIBLE else View.GONE }
-                  urlBox.setText(views[i].url ?: "")
+              private fun buildBrowserPage() {
+                  browserPage = LinearLayout(this)
+                  browserPage.orientation = LinearLayout.VERTICAL
+                  browserPage.setPadding(dp(10), dp(8), dp(10), dp(4))
+
+                  val head = LinearLayout(this)
+                  head.gravity = Gravity.CENTER_VERTICAL
+                  val title = TextView(this)
+                  title.text = "MULTI BROWSER"
+                  title.textSize = 20f
+                  title.setTextColor(c("#B38CFF"))
+                  title.setTypeface(null, Typeface.BOLD)
+                  title.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                  pill = TextView(this)
+                  pill.text = "READY"
+                  pill.textSize = 12f
+                  pill.setTextColor(green)
+                  pill.setPadding(dp(12), dp(5), dp(12), dp(5))
+                  pill.background = shape(Color.TRANSPARENT, 16, green)
+                  head.addView(title)
+                  head.addView(pill)
+                  browserPage.addView(head)
+
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  box.background = shape(panel, 18, card)
+                  box.setPadding(dp(8), dp(8), dp(8), dp(8))
+                  val boxLp = LinearLayout.LayoutParams(-1, -2)
+                  boxLp.setMargins(0, dp(8), 0, dp(6))
+                  box.layoutParams = boxLp
+
+                  urlBox = input("Search or type URL (for all browsers)")
+                  urlBox.setOnEditorActionListener { _, _, _ -> startAll(); true }
+                  box.addView(urlBox, lp(-1, dp(44), 0f, 3))
+
+                  val chipRow = LinearLayout(this)
+                  for (i in 0..3) {
+                      val ch = TextView(this)
+                      ch.gravity = Gravity.CENTER
+                      ch.textSize = 12f
+                      ch.background = shape(card, 12)
+                      ch.layoutParams = lp(0, dp(44), 1f, 3)
+                      chips.add(ch)
+                      chipRow.addView(ch)
+                  }
+                  box.addView(chipRow)
+
+                  val actions = LinearLayout(this)
+                  val startBtn = Button(this)
+                  startBtn.text = "▶  Start All"
+                  startBtn.isAllCaps = false
+                  startBtn.setTextColor(Color.WHITE)
+                  startBtn.textSize = 16f
+                  startBtn.setTypeface(null, Typeface.BOLD)
+                  val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                      intArrayOf(c("#A855F7"), c("#3B82F6"), c("#F97316")))
+                  g.cornerRadius = dp(24).toFloat()
+                  startBtn.background = g
+                  startBtn.setOnClickListener { startAll() }
+                  startBtn.layoutParams = lp(0, dp(48), 2f, 3)
+                  actions.addView(startBtn)
+                  actions.addView(button("Wipe All", 1f, 48, 13f, c("#FF9F43"), card) { wipeAll() })
+                  box.addView(actions)
+                  browserPage.addView(box)
+
+                  val grid = LinearLayout(this)
+                  grid.orientation = LinearLayout.VERTICAL
+                  grid.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+                  for (r in 0..1) {
+                      val row = LinearLayout(this)
+                      row.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+                      for (k in 0..1) row.addView(makePane(r * 2 + k))
+                      grid.addView(row)
+                  }
+                  browserPage.addView(grid)
               }
 
-              private fun clearCur() {
+              private fun makePane(i: Int): LinearLayout {
+                  val pane = LinearLayout(this)
+                  pane.orientation = LinearLayout.VERTICAL
+                  pane.background = shape(panel, 14, colors[i])
+                  pane.setPadding(dp(2), dp(2), dp(2), dp(2))
+                  pane.layoutParams = lp(0, -1, 1f, 4)
+
+                  val hd = LinearLayout(this)
+                  hd.gravity = Gravity.CENTER_VERTICAL
+                  hd.setPadding(dp(4), dp(2), dp(2), dp(2))
+                  val dot = TextView(this)
+                  dot.textSize = 12f
+                  dot.setTypeface(null, Typeface.BOLD)
+                  dot.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                  dots.add(dot)
+                  hd.addView(dot)
+                  hd.addView(button("Run", 0f, 28, 10f, green, panel) { runTab(i) })
+                  hd.addView(button("Wipe", 0f, 28, 10f, c("#FF9F43"), panel) { wipe(i, true) })
+                  hd.addView(button("Zoom", 0f, 28, 10f, c("#B38CFF"), panel) { zoom(i) })
+                  pane.addView(hd)
+
+                  val body = FrameLayout(this)
+                  body.setBackgroundColor(dark)
+                  val ph = TextView(this)
+                  ph.text = "T${i + 1}\nReady"
+                  ph.gravity = Gravity.CENTER
+                  ph.textSize = 15f
+                  ph.setTextColor(colors[i])
+                  body.addView(ph, FrameLayout.LayoutParams(-1, -1))
+                  bodies.add(body)
+                  holders.add(ph)
+                  pane.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+                  return pane
+              }
+
+              private fun buildExtPage() {
+                  extPage = LinearLayout(this)
+                  extPage.orientation = LinearLayout.VERTICAL
+                  extPage.setPadding(dp(12), dp(10), dp(12), dp(8))
+
+                  val title = TextView(this)
+                  title.text = "Extensions"
+                  title.textSize = 20f
+                  title.setTextColor(c("#B38CFF"))
+                  title.setTypeface(null, Typeface.BOLD)
+                  extPage.addView(title)
+
+                  val info = TextView(this)
+                  info.text = "Your JavaScript runs on every page in the tabs you turn ON."
+                  info.textSize = 13f
+                  info.setTextColor(Color.GRAY)
+                  info.setPadding(0, dp(4), 0, dp(8))
+                  extPage.addView(info)
+
+                  codeBox = EditText(this)
+                  codeBox.setText("document.body.style.border='8px solid orange';")
+                  codeBox.textSize = 12f
+                  codeBox.setTextColor(Color.WHITE)
+                  codeBox.gravity = Gravity.TOP
+                  codeBox.minLines = 6
+                  codeBox.background = shape(panel, 12, card)
+                  codeBox.setPadding(dp(12), dp(10), dp(12), dp(10))
+                  extPage.addView(codeBox, LinearLayout.LayoutParams(-1, -2))
+
+                  val row = LinearLayout(this)
+                  row.setPadding(0, dp(10), 0, 0)
+                  for (i in 0..3) {
+                      val eb = button("T${i + 1}", 1f, 44, 12f, colors[i], card) { toggleExt(i) }
+                      extBtns.add(eb)
+                      row.addView(eb)
+                  }
+                  extPage.addView(row)
+
+                  extAll = button("All", 1f, 44, 13f, Color.WHITE, card) { toggleAllExt() }
+                  extPage.addView(extAll, LinearLayout.LayoutParams(-1, dp(48)))
+              }
+
+              private fun buildZoom() {
+                  zoomLayer = LinearLayout(this)
+                  zoomLayer.orientation = LinearLayout.VERTICAL
+                  zoomLayer.setBackgroundColor(dark)
+                  zoomLayer.visibility = View.GONE
+                  zoomLayer.isClickable = true
+                  zoomLayer.setPadding(dp(6), dp(6), dp(6), 0)
+
+                  val r1 = LinearLayout(this)
+                  r1.gravity = Gravity.CENTER_VERTICAL
+                  zoomTitle = TextView(this)
+                  zoomTitle.textSize = 16f
+                  zoomTitle.setTextColor(Color.WHITE)
+                  zoomTitle.setTypeface(null, Typeface.BOLD)
+                  zoomTitle.setPadding(dp(8), 0, dp(8), 0)
+                  r1.addView(zoomTitle)
+                  r1.addView(button("←", 1f, 40, 14f, Color.WHITE, card) {
+                      val w = zoomedView()
+                      if (w != null && w.canGoBack()) w.goBack()
+                  })
+                  r1.addView(button("→", 1f, 40, 14f, Color.WHITE, card) {
+                      val w = zoomedView()
+                      if (w != null && w.canGoForward()) w.goForward()
+                  })
+                  r1.addView(button("↻", 1f, 40, 14f, Color.WHITE, card) { zoomedView()?.reload() })
+                  r1.addView(button("Shrink", 1.6f, 40, 12f, c("#B38CFF"), card) { unzoom() })
+                  zoomLayer.addView(r1)
+
+                  val r2 = LinearLayout(this)
+                  zoomUrl = input("Search or type URL")
+                  zoomUrl.setOnEditorActionListener { _, _, _ -> zoomGo(); true }
+                  r2.addView(zoomUrl, lp(0, dp(44), 4f, 2))
+                  r2.addView(button("Go", 1f, 44, 13f, Color.WHITE, card) { zoomGo() })
+                  zoomLayer.addView(r2)
+
+                  zoomBody = FrameLayout(this)
+                  zoomLayer.addView(zoomBody, LinearLayout.LayoutParams(-1, 0, 1f))
+              }
+
+              private fun zoomedView(): WebView? = if (zoomed >= 0) views[zoomed] else null
+
+              private fun zoomGo() {
+                  val w = zoomedView()
+                  if (w != null) w.loadUrl(toUrl(zoomUrl.text.toString()))
+              }
+
+              private fun createTab(i: Int): WebView {
+                  val w = WebView(this)
+                  if (multi) WebViewCompat.setProfile(w, "tab${i + 1}")
+                  w.settings.javaScriptEnabled = true
+                  w.settings.domStorageEnabled = true
+                  w.webViewClient = object : WebViewClient() {
+                      override fun onPageFinished(v: WebView, url: String?) {
+                          if (extOn[i]) v.evaluateJavascript(codeBox.text.toString(), null)
+                          if (zoomed == i) zoomUrl.setText(url)
+                      }
+                  }
+                  views[i] = w
+                  holders[i].visibility = View.GONE
+                  bodies[i].addView(w)
+                  return w
+              }
+
+              private fun runTab(i: Int) {
+                  val existing = views[i]
+                  val t = urlBox.text.toString().trim()
+                  if (existing != null) {
+                      if (t.isEmpty() && existing.url != null) existing.reload()
+                      else existing.loadUrl(toUrl(t))
+                  } else {
+                      createTab(i).loadUrl(toUrl(t))
+                  }
+                  refreshAll()
+              }
+
+              private fun startAll() {
+                  for (i in 0..3) runTab(i)
+              }
+
+              private fun wipe(i: Int, toast: Boolean) {
                   try {
-                      val p = ProfileStore.getInstance().getProfile("tab${cur + 1}")
+                      val p = ProfileStore.getInstance().getProfile("tab${i + 1}")
                       p?.cookieManager?.removeAllCookies(null)
                       p?.webStorage?.deleteAllData()
                   } catch (e: Exception) { }
-                  views[cur].clearCache(true)
-                  views[cur].reload()
-                  Toast.makeText(this, "Tab ${cur + 1} data cleared", Toast.LENGTH_SHORT).show()
+                  val w = views[i]
+                  if (w != null) {
+                      w.clearCache(true)
+                      w.clearHistory()
+                      w.reload()
+                  }
+                  if (toast) Toast.makeText(this, "T${i + 1} data cleared", Toast.LENGTH_SHORT).show()
+              }
+
+              private fun wipeAll() {
+                  for (i in 0..3) wipe(i, false)
+                  Toast.makeText(this, "All data cleared", Toast.LENGTH_SHORT).show()
+              }
+
+              private fun zoom(i: Int) {
+                  if (views[i] == null) runTab(i)
+                  val w = views[i] ?: return
+                  (w.parent as? ViewGroup)?.removeView(w)
+                  zoomBody.removeAllViews()
+                  zoomBody.addView(w)
+                  zoomed = i
+                  zoomTitle.text = "T${i + 1}"
+                  zoomTitle.setTextColor(colors[i])
+                  zoomUrl.setText(w.url ?: "")
+                  zoomLayer.visibility = View.VISIBLE
+              }
+
+              private fun unzoom() {
+                  if (zoomed < 0) return
+                  val w = views[zoomed]
+                  if (w != null) {
+                      zoomBody.removeView(w)
+                      bodies[zoomed].addView(w)
+                  }
+                  zoomLayer.visibility = View.GONE
+                  zoomed = -1
+              }
+
+              private fun toggleExt(i: Int) {
+                  extOn[i] = !extOn[i]
+                  refreshAll()
+                  views[i]?.reload()
+              }
+
+              private fun toggleAllExt() {
+                  val s = !extOn.all { it }
+                  for (k in 0..3) extOn[k] = s
+                  refreshAll()
+                  for (k in 0..3) views[k]?.reload()
+              }
+
+              private fun showPage(p: Int) {
+                  page = p
+                  browserPage.visibility = if (p == 0) View.VISIBLE else View.GONE
+                  extPage.visibility = if (p == 1) View.VISIBLE else View.GONE
+                  refreshAll()
+              }
+
+              private fun refreshAll() {
+                  var running = 0
+                  for (i in 0..3) {
+                      val on = views[i] != null
+                      if (on) running++
+                      dots[i].text = "● T${i + 1}"
+                      dots[i].setTextColor(if (on) green else Color.GRAY)
+                      chips[i].text = "T${i + 1}\n" + (if (on) "running" else "idle")
+                      chips[i].setTextColor(if (on) green else Color.GRAY)
+                      extBtns[i].text = "T${i + 1} " + (if (extOn[i]) "ON" else "OFF")
+                      extBtns[i].background = shape(if (extOn[i]) c("#2F3A66") else card, 10, colors[i])
+                  }
+                  pill.text = if (running == 0) "READY" else "$running RUNNING"
+                  extAll.text = if (extOn.all { it }) "All ON" else "All OFF"
+                  navBrowser.background = shape(if (page == 0) c("#3B2F78") else panel, 16)
+                  navExt.background = shape(if (page == 1) c("#3B2F78") else panel, 16)
               }
 
               @Deprecated("x")
               override fun onBackPressed() {
-                  if (views[cur].canGoBack()) views[cur].goBack() else super.onBackPressed()
+                  if (zoomed >= 0) {
+                      val w = views[zoomed]
+                      if (w != null && w.canGoBack()) w.goBack() else unzoom()
+                  } else if (page == 1) {
+                      showPage(0)
+                  } else {
+                      super.onBackPressed()
+                  }
               }
           }
           EOF
