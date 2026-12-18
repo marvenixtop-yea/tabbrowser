@@ -1,0 +1,208 @@
+name: Build APK
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Create project files
+        run: |
+          mkdir -p app/src/main/java/com/example/tabs
+          cat > settings.gradle.kts << 'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "TabBrowser"
+          include(":app")
+          EOF
+          cat > build.gradle.kts << 'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+          cat > gradle.properties << 'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          EOF
+          cat > app/build.gradle.kts << 'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.tabs"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.tabs"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("androidx.webkit:webkit:1.11.0")
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml << 'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application
+                  android:label="3Tab Browser"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/example/tabs/MainActivity.kt << 'EOF'
+          package com.example.tabs
+
+          import android.app.Activity
+          import android.os.Bundle
+          import android.view.View
+          import android.view.inputmethod.EditorInfo
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.*
+          import androidx.webkit.ProfileStore
+          import androidx.webkit.WebViewCompat
+          import androidx.webkit.WebViewFeature
+
+          class MainActivity : Activity() {
+              private val views = ArrayList<WebView>()
+              private val extOn = booleanArrayOf(false, false, false)
+              private var cur = 0
+              private lateinit var urlBox: EditText
+
+              private val extScript = "document.body.style.border='8px solid orange';"
+
+              private fun btn(t: String, f: () -> Unit) = Button(this).apply {
+                  text = t
+                  isAllCaps = false
+                  setOnClickListener { f() }
+                  layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+              }
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  val tabs = LinearLayout(this)
+                  val tools = LinearLayout(this)
+                  val frame = FrameLayout(this)
+                  urlBox = EditText(this).apply {
+                      hint = "URL or search"
+                      setSingleLine()
+                      imeOptions = EditorInfo.IME_ACTION_GO
+                      layoutParams = LinearLayout.LayoutParams(0, -2, 3f)
+                  }
+
+                  val multi = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+                  if (!multi) Toast.makeText(this,
+                      "Update Android System WebView in Play Store", Toast.LENGTH_LONG).show()
+
+                  for (i in 0..2) {
+                      val w = WebView(this)
+                      if (multi) WebViewCompat.setProfile(w, "tab${i + 1}")
+                      w.settings.javaScriptEnabled = true
+                      w.settings.domStorageEnabled = true
+                      w.webViewClient = object : WebViewClient() {
+                          override fun onPageFinished(v: WebView, url: String?) {
+                              if (extOn[i]) v.evaluateJavascript(extScript, null)
+                              if (i == cur) urlBox.setText(url)
+                          }
+                      }
+                      w.loadUrl("https://www.google.com")
+                      frame.addView(w)
+                      views.add(w)
+                      tabs.addView(btn("Tab ${i + 1}") { show(i) })
+                  }
+
+                  fun go() {
+                      var t = urlBox.text.toString().trim()
+                      if (t.isEmpty()) return
+                      t = when {
+                          t.startsWith("http") -> t
+                          t.contains(".") && !t.contains(" ") -> "https://$t"
+                          else -> "https://www.google.com/search?q=" + java.net.URLEncoder.encode(t, "UTF-8")
+                      }
+                      views[cur].loadUrl(t)
+                  }
+                  urlBox.setOnEditorActionListener { _, _, _ -> go(); true }
+
+                  tools.addView(urlBox)
+                  tools.addView(btn("Go") { go() })
+                  tools.addView(btn("Clear") { clearCur() })
+                  tools.addView(btn("Ext") {
+                      extOn[cur] = !extOn[cur]
+                      Toast.makeText(this, "Ext Tab${cur + 1}: ${extOn[cur]}", Toast.LENGTH_SHORT).show()
+                      views[cur].reload()
+                  })
+                  tools.addView(btn("ExtAll") {
+                      val s = !extOn.all { it }
+                      for (k in 0..2) extOn[k] = s
+                      Toast.makeText(this, "Ext all tabs: $s", Toast.LENGTH_SHORT).show()
+                      views.forEach { it.reload() }
+                  })
+
+                  root.addView(tabs)
+                  root.addView(tools)
+                  root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+                  setContentView(root)
+                  show(0)
+              }
+
+              private fun show(i: Int) {
+                  cur = i
+                  views.forEachIndexed { k, v -> v.visibility = if (k == i) View.VISIBLE else View.GONE }
+                  urlBox.setText(views[i].url ?: "")
+              }
+
+              private fun clearCur() {
+                  try {
+                      val p = ProfileStore.getInstance().getProfile("tab${cur + 1}")
+                      p?.cookieManager?.removeAllCookies(null)
+                      p?.webStorage?.deleteAllData()
+                  } catch (e: Exception) { }
+                  views[cur].clearCache(true)
+                  views[cur].reload()
+                  Toast.makeText(this, "Tab ${cur + 1} data cleared", Toast.LENGTH_SHORT).show()
+              }
+
+              @Deprecated("x")
+              override fun onBackPressed() {
+                  if (views[cur].canGoBack()) views[cur].goBack() else super.onBackPressed()
+              }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
