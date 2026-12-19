@@ -1,411 +1,566 @@
-name: Build Quad Browser APK
+name: Build Multi Browser Pro APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Install Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.9'
 
-      - name: Create Android project
+      - name: Create project files
         run: |
-          mkdir -p app/src/main/java/com/quad/browser
-
+          mkdir -p app/src/main/java/com/example/multibrowser
           cat > settings.gradle <<'EOF'
           pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
           }
           dependencyResolutionManagement {
-              repositories { google(); mavenCentral() }
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
           }
-          rootProject.name = "QuadBrowser"
+          rootProject.name = "MultiBrowserPro"
           include ':app'
           EOF
-
           cat > build.gradle <<'EOF'
           plugins {
               id 'com.android.application' version '8.5.2' apply false
               id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
           }
           EOF
-
           cat > gradle.properties <<'EOF'
           android.useAndroidX=true
+          android.nonTransitiveRClass=true
           org.gradle.jvmargs=-Xmx2g
-          kotlin.code.style=official
           EOF
-
           cat > app/build.gradle <<'EOF'
           plugins {
               id 'com.android.application'
               id 'org.jetbrains.kotlin.android'
           }
           android {
-              namespace 'com.quad.browser'
+              namespace 'com.example.multibrowser'
               compileSdk 34
               defaultConfig {
-                  applicationId 'com.quad.browser'
+                  applicationId "com.example.multibrowser"
                   minSdk 24
                   targetSdk 34
                   versionCode 1
-                  versionName '1.0'
+                  versionName "1.0"
               }
               buildTypes {
-                  release { minifyEnabled false }
+                  release {
+                      minifyEnabled false
+                  }
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
                   targetCompatibility JavaVersion.VERSION_17
               }
-              kotlinOptions { jvmTarget = '17' }
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
           }
           dependencies {
-              implementation 'androidx.webkit:webkit:1.11.0'
+              implementation 'androidx.appcompat:appcompat:1.7.0'
+              implementation 'androidx.webkit:webkit:1.12.1'
           }
           EOF
-
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
               <application
-                  android:label="Quad Browser"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:usesCleartextTraffic="true">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
-                      android:windowSoftInputMode="adjustResize">
+                  android:label="Multi Browser Pro"
+                  android:theme="@style/Theme.AppCompat.NoActionBar"
+                  android:usesCleartextTraffic="false"
+                  android:supportsRtl="true">
+                  <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+                  <activity android:name=".BrowserActivity" android:exported="false" />
               </application>
           </manifest>
           EOF
+          cat > app/src/main/java/com/example/multibrowser/MainActivity.kt <<'EOF'
+          package com.example.multibrowser
 
-          cat > app/src/main/java/com/quad/browser/MainActivity.kt <<'EOF'
-          package com.quad.browser
-
-          import android.annotation.SuppressLint
-          import android.app.Activity
-          import android.content.Context
+          import android.app.AlertDialog
           import android.content.Intent
-          import android.graphics.Bitmap
           import android.graphics.Color
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
           import android.net.Uri
           import android.os.Bundle
-          import android.text.InputType
           import android.view.Gravity
-          import android.view.MotionEvent
           import android.view.View
-          import android.view.View.MeasureSpec
-          import android.view.ViewGroup
-          import android.view.inputmethod.EditorInfo
-          import android.view.inputmethod.InputMethodManager
-          import android.webkit.WebChromeClient
-          import android.webkit.WebResourceRequest
-          import android.webkit.WebView
-          import android.webkit.WebViewClient
+          import android.webkit.CookieManager
+          import android.webkit.WebStorage
           import android.widget.EditText
+          import android.widget.GridLayout
           import android.widget.LinearLayout
-          import android.widget.ProgressBar
+          import android.widget.ScrollView
           import android.widget.TextView
           import android.widget.Toast
-          import androidx.webkit.ProfileStore
-          import androidx.webkit.WebViewCompat
-          import androidx.webkit.WebViewFeature
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AppCompatActivity
+          import java.io.File
 
-          class MainActivity : Activity() {
+          class MainActivity : AppCompatActivity() {
 
-              private val count = 4
-              private val colors = intArrayOf(
-                  0xFF1E88E5.toInt(), 0xFF43A047.toInt(), 0xFFF4511E.toInt(), 0xFF8E24AA.toInt()
-              )
-              private val panes = ArrayList<LinearLayout>()
-              private val webs = ArrayList<WebView>()
-              private var splitX = 0.5f
-              private var splitY = 0.5f
-              private var maximized = -1
-              private var focused = 0
-              private lateinit var quad: QuadLayout
-              private lateinit var handle: View
+              private lateinit var store: ProfileStore
+              private val statusViews = arrayOfNulls<TextView>(4)
 
-              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+              private val pickZip = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+                  uri ?: return@registerForActivityResult
+                  runCatching {
+                      contentResolver.openInputStream(uri)?.use { input ->
+                          val (ok, info) = ExtLoader.saveZip(this, input)
+                          Toast.makeText(this, if (ok) "Extension loaded ($info)" else "No extension.js / extension.css found in zip", Toast.LENGTH_LONG).show()
+                      }
+                  }.onFailure {
+                      Toast.makeText(this, "Failed: ${it.message}", Toast.LENGTH_LONG).show()
+                  }
+              }
 
-              @SuppressLint("ClickableViewAccessibility")
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  val multiProfile = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-
-                  quad = QuadLayout(this)
-                  quad.setBackgroundColor(0xFF202124.toInt())
-                  for (i in 0 until count) {
-                      val pane = buildPane(i, multiProfile)
-                      panes.add(pane)
-                      quad.addView(pane)
-                  }
-
-                  handle = View(this)
-                  val circle = GradientDrawable()
-                  circle.shape = GradientDrawable.OVAL
-                  circle.setColor(Color.WHITE)
-                  circle.setStroke(dp(3), 0xFF202124.toInt())
-                  handle.background = circle
-                  handle.elevation = dp(6).toFloat()
-                  handle.setOnTouchListener { _, e -> dragHandle(e) }
-                  quad.addView(handle)
-
-                  setContentView(quad)
-                  highlight()
-
-                  if (!multiProfile) {
-                      Toast.makeText(
-                          this,
-                          "এই ফোনের WebView আলাদা user সাপোর্ট করে না। Play Store থেকে Android System WebView আপডেট করুন।",
-                          Toast.LENGTH_LONG
-                      ).show()
-                  }
-                  for (i in 0 until count) webs[i].loadUrl("https://www.google.com")
+                  store = ProfileStore(this)
+                  setContentView(ScrollView(this).apply { addView(buildUi()) })
               }
 
-              private fun dragHandle(e: MotionEvent): Boolean {
-                  if (e.action == MotionEvent.ACTION_DOWN || e.action == MotionEvent.ACTION_MOVE) {
-                      val loc = IntArray(2)
-                      quad.getLocationOnScreen(loc)
-                      splitX = ((e.rawX - loc[0]) / quad.width).coerceIn(0.15f, 0.85f)
-                      splitY = ((e.rawY - loc[1]) / quad.height).coerceIn(0.15f, 0.85f)
-                      quad.requestLayout()
-                  }
-                  return true
+              // ---------- UI helpers ----------
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+              private fun space(h: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(h)) }
+
+              private fun dot(color: Int) = View(this).apply {
+                  layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply { rightMargin = dp(7) }
+                  background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
               }
 
-              private fun button(t: String, action: () -> Unit): TextView {
-                  val b = TextView(this)
-                  b.text = t
-                  b.setTextColor(Color.WHITE)
-                  b.textSize = 16f
-                  b.gravity = Gravity.CENTER
-                  b.setPadding(dp(8), dp(4), dp(8), dp(4))
-                  b.setOnClickListener { action() }
-                  return b
+              private fun chip(text: String, textColor: Int, strokeColor: Int) = TextView(this).apply {
+                  this.text = text
+                  setTextColor(textColor)
+                  textSize = 12f
+                  typeface = Typeface.DEFAULT_BOLD
+                  gravity = Gravity.CENTER
+                  background = GradientDrawable().apply {
+                      cornerRadius = dp(12).toFloat()
+                      setColor(Color.argb(28, Color.red(strokeColor), Color.green(strokeColor), Color.blue(strokeColor)))
+                      setStroke(dp(1), strokeColor)
+                  }
+                  setPadding(dp(10), dp(4), dp(10), dp(4))
               }
 
-              @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-              private fun buildPane(i: Int, multiProfile: Boolean): LinearLayout {
-                  val pane = LinearLayout(this)
-                  pane.orientation = LinearLayout.VERTICAL
-                  pane.setBackgroundColor(Color.WHITE)
+              // ---------- main UI ----------
+              private fun buildUi(): View {
+                  val bg = Color.rgb(11, 15, 26)
+                  val cardBg = Color.rgb(22, 27, 46)
+                  val purple = Color.rgb(168, 130, 255)
+                  val green = Color.rgb(0, 230, 160)
+                  val orange = Color.rgb(255, 150, 80)
+                  val muted = Color.rgb(140, 150, 170)
 
-                  val bar = LinearLayout(this)
-                  bar.orientation = LinearLayout.HORIZONTAL
-                  bar.gravity = Gravity.CENTER_VERTICAL
-                  bar.setBackgroundColor(colors[i])
-                  bar.setPadding(dp(4), dp(2), dp(4), dp(2))
-
-                  val label = TextView(this)
-                  label.text = "U" + (i + 1)
-                  label.setTextColor(Color.WHITE)
-                  label.typeface = Typeface.DEFAULT_BOLD
-                  label.setPadding(dp(6), 0, dp(6), 0)
-                  label.setOnClickListener { toggleMax(i) }
-                  bar.addView(label)
-
-                  bar.addView(button("◀") { if (webs[i].canGoBack()) webs[i].goBack() })
-
-                  val url = EditText(this)
-                  url.setSingleLine(true)
-                  url.textSize = 13f
-                  url.setTextColor(Color.BLACK)
-                  url.hint = "User " + (i + 1) + " - ঠিকানা বা সার্চ"
-                  url.imeOptions = EditorInfo.IME_ACTION_GO
-                  url.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                  val bg = GradientDrawable()
-                  bg.setColor(Color.WHITE)
-                  bg.cornerRadius = dp(14).toFloat()
-                  url.background = bg
-                  url.setPadding(dp(10), dp(4), dp(10), dp(4))
-                  url.setSelectAllOnFocus(true)
-                  url.setOnEditorActionListener { v, actionId, _ ->
-                      if (actionId == EditorInfo.IME_ACTION_GO) {
-                          open(i, v.text.toString())
-                          hideKeyboard(v)
-                          true
-                      } else false
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(bg)
+                      setPadding(dp(16), dp(16), dp(16), dp(8))
                   }
-                  url.setOnFocusChangeListener { _, has -> if (has) setFocused(i) }
-                  bar.addView(url, LinearLayout.LayoutParams(0, dp(32), 1f))
 
-                  bar.addView(button("↻") { webs[i].reload() })
-                  bar.addView(button("⛶") { toggleMax(i) })
-                  pane.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  // header
+                  val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                  header.addView(dot(purple))
+                  header.addView(TextView(this).apply {
+                      text = "MULTI BROWSER PRO"
+                      textSize = 20f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(purple)
+                  })
+                  header.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                  header.addView(chip("● READY", green, green))
+                  root.addView(header)
+                  root.addView(space(12))
 
-                  val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
-                  pb.max = 100
-                  pane.addView(pb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)))
+                  // 4 profile cards
+                  val grid = GridLayout(this).apply { columnCount = 2 }
+                  for (i in 0 until 4) grid.addView(profileCard(i, cardBg, green, orange, purple, muted))
+                  root.addView(grid)
+                  root.addView(space(12))
 
-                  val wv = WebView(this)
-                  if (multiProfile) {
-                      val name = "user" + (i + 1)
-                      ProfileStore.getInstance().getOrCreateProfile(name)
-                      WebViewCompat.setProfile(wv, name)
-                  }
-                  val s = wv.settings
-                  s.javaScriptEnabled = true
-                  s.domStorageEnabled = true
-                  s.useWideViewPort = true
-                  s.loadWithOverviewMode = true
-                  s.builtInZoomControls = true
-                  s.displayZoomControls = false
-                  s.setSupportZoom(true)
-
-                  wv.webViewClient = object : WebViewClient() {
-                      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                          val u = request.url
-                          val scheme = u.scheme ?: ""
-                          if (scheme == "http" || scheme == "https") return false
-                          try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (ex: Exception) { }
-                          return true
-                      }
-                      override fun onPageStarted(view: WebView, u: String?, favicon: Bitmap?) {
-                          if (!url.hasFocus()) url.setText(u ?: "")
+                  // start automation
+                  val start = TextView(this).apply {
+                      text = "\u25b6   Start Automation"
+                      setTextColor(Color.WHITE)
+                      textSize = 17f
+                      typeface = Typeface.DEFAULT_BOLD
+                      gravity = Gravity.CENTER
+                      background = GradientDrawable(
+                          GradientDrawable.Orientation.LEFT_RIGHT,
+                          intArrayOf(Color.rgb(150, 90, 255), Color.rgb(80, 130, 255), Color.rgb(255, 120, 60))
+                      ).apply { cornerRadius = dp(16).toFloat() }
+                      setOnClickListener {
+                          Toast.makeText(this@MainActivity, "Automation engine not included in this build", Toast.LENGTH_SHORT).show()
                       }
                   }
-                  wv.webChromeClient = object : WebChromeClient() {
-                      override fun onProgressChanged(view: WebView, p: Int) {
-                          pb.progress = p
-                          pb.visibility = if (p >= 100) View.INVISIBLE else View.VISIBLE
+                  root.addView(start, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54)))
+                  root.addView(space(14))
+
+                  // bottom tabs
+                  val tabs = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                      setBackgroundColor(Color.rgb(16, 20, 36))
+                      setPadding(0, dp(10), 0, dp(10))
+                  }
+                  fun tab(label: String, onClick: () -> Unit) = TextView(this).apply {
+                      text = label
+                      textSize = 13f
+                      setTextColor(purple)
+                      gravity = Gravity.CENTER
+                      setOnClickListener { onClick() }
+                  }
+                  tabs.addView(tab("\u229e\nBrowser") { Toast.makeText(this, "You are on the Browser tab", Toast.LENGTH_SHORT).show() },
+                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  tabs.addView(tab("\u25a4\nVault") { showVault() },
+                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  tabs.addView(tab("\ud83e\udd9e\nExtensions") { pickZip.launch(arrayOf("application/zip", "application/octet-stream")) },
+                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  root.addView(tabs)
+                  return root
+              }
+
+              private fun profileCard(i: Int, cardBg: Int, green: Int, orange: Int, purple: Int, muted: Int): View {
+                  val card = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(12), dp(10), dp(12), dp(10))
+                      background = GradientDrawable().apply {
+                          cornerRadius = dp(14).toFloat()
+                          setColor(cardBg)
+                          setStroke(dp(1), Color.argb(90, 120, 110, 180))
+                      }
+                      layoutParams = GridLayout.LayoutParams().apply {
+                          width = 0
+                          height = GridLayout.LayoutParams.WRAP_CONTENT
+                          columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                          rightMargin = dp(6); leftMargin = dp(6); topMargin = dp(6); bottomMargin = dp(6)
                       }
                   }
-                  wv.setOnTouchListener { _, ev ->
-                      if (ev.action == MotionEvent.ACTION_DOWN) setFocused(i)
-                      false
+                  val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                  top.addView(dot(green))
+                  top.addView(TextView(this).apply {
+                      text = store.name(i); textSize = 15f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+                  })
+                  top.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                  val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  val runBtn = chip("Run", green, green).apply {
+                      setOnClickListener {
+                          startActivity(Intent(this@MainActivity, BrowserActivity::class.java).putExtra("profile", i))
+                      }
                   }
-                  pane.addView(wv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-                  webs.add(wv)
-                  return pane
+                  val wipeBtn = chip("Wipe", orange, orange).apply { setOnClickListener { confirmWipe(i) } }
+                  val zoomBtn = chip("Zoom", purple, purple).apply { setOnClickListener { editProfile(i) } }
+                  for (b in listOf(runBtn, wipeBtn, zoomBtn)) {
+                      b.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(4) }
+                      btnRow.addView(b)
+                  }
+                  top.addView(btnRow)
+                  card.addView(top)
+                  card.addView(space(10))
+                  val status = TextView(this).apply { textSize = 12f; setTextColor(muted); text = statusText(i) }
+                  statusViews[i] = status
+                  card.addView(status)
+                  return card
               }
 
-              private fun open(i: Int, raw: String) {
-                  val t = raw.trim()
-                  if (t.isEmpty()) return
-                  val target = when {
-                      t.startsWith("http://") || t.startsWith("https://") -> t
-                      !t.contains(" ") && t.contains(".") -> "https://" + t
-                      else -> "https://www.google.com/search?q=" + Uri.encode(t)
-                  }
-                  webs[i].loadUrl(target)
-                  webs[i].requestFocus()
+              // ---------- actions ----------
+              private fun statusText(i: Int): String {
+                  val size = dirSize(ProfileContext.profileDir(this, i))
+                  return "${store.name(i)} ready\n" +
+                          "${store.cores(i)} CPU \u00b7 ${store.ram(i)}GB RAM \u00b7 ${store.storage(i)}GB\n" +
+                          "Data: ${fmtSize(size)}"
               }
 
-              private fun hideKeyboard(v: View) {
-                  val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                  imm.hideSoftInputFromWindow(v.windowToken, 0)
-                  v.clearFocus()
+              private fun confirmWipe(i: Int) {
+                  AlertDialog.Builder(this)
+                      .setTitle("Clear ${store.name(i)} data?")
+                      .setMessage("This profile's cache, files and web data will be deleted permanently.")
+                      .setPositiveButton("Wipe") { _, _ -> wipe(i) }
+                      .setNegativeButton("Cancel", null)
+                      .show()
               }
 
-              private fun setFocused(i: Int) {
-                  focused = i
-                  highlight()
+              private fun wipe(i: Int) {
+                  val dir = ProfileContext.profileDir(this, i)
+                  dir.deleteRecursively()
+                  dir.mkdirs()
+                  WebStorage.getInstance().deleteAllData()
+                  CookieManager.getInstance().removeAllCookies(null)
+                  statusViews[i]?.text = statusText(i)
+                  Toast.makeText(this, "${store.name(i)} wiped", Toast.LENGTH_SHORT).show()
               }
 
-              private fun highlight() {
-                  for (k in panes.indices) {
-                      val p = if (k == focused) dp(2) else 0
-                      panes[k].setPadding(p, p, p, p)
-                      panes[k].setBackgroundColor(if (k == focused) colors[k] else Color.WHITE)
+              private fun editProfile(i: Int) {
+                  val layout = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(20), dp(8), dp(20), 0)
                   }
-              }
-
-              private fun toggleMax(i: Int) {
-                  maximized = if (maximized == i) -1 else i
-                  for (k in panes.indices) {
-                      panes[k].visibility = if (maximized == -1 || maximized == k) View.VISIBLE else View.GONE
-                  }
-                  handle.visibility = if (maximized == -1) View.VISIBLE else View.GONE
-                  setFocused(i)
-                  quad.requestLayout()
-              }
-
-              private fun rectFor(k: Int, w: Int, h: Int): IntArray {
-                  val g = dp(3)
-                  val cx = (w * splitX).toInt()
-                  val cy = (h * splitY).toInt()
-                  if (k == count) {
-                      val s = dp(36)
-                      return if (maximized >= 0) intArrayOf(0, 0, 0, 0)
-                      else intArrayOf(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2)
-                  }
-                  if (maximized >= 0) {
-                      return if (k == maximized) intArrayOf(0, 0, w, h) else intArrayOf(0, 0, 0, 0)
-                  }
-                  return when (k) {
-                      0 -> intArrayOf(0, 0, cx - g, cy - g)
-                      1 -> intArrayOf(cx + g, 0, w, cy - g)
-                      2 -> intArrayOf(0, cy + g, cx - g, h)
-                      else -> intArrayOf(cx + g, cy + g, w, h)
-                  }
-              }
-
-              inner class QuadLayout(ctx: Context) : ViewGroup(ctx) {
-                  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                      val w = MeasureSpec.getSize(widthMeasureSpec)
-                      val h = MeasureSpec.getSize(heightMeasureSpec)
-                      setMeasuredDimension(w, h)
-                      for (k in 0 until childCount) {
-                          val r = rectFor(k, w, h)
-                          getChildAt(k).measure(
-                              MeasureSpec.makeMeasureSpec(maxOf(0, r[2] - r[0]), MeasureSpec.EXACTLY),
-                              MeasureSpec.makeMeasureSpec(maxOf(0, r[3] - r[1]), MeasureSpec.EXACTLY)
+                  val name = field(layout, "Profile name", store.name(i))
+                  val url = field(layout, "Start URL", store.url(i))
+                  val ua = field(layout, "User-Agent (device model)", store.ua(i))
+                  val cores = field(layout, "CPU cores (fake)", store.cores(i).toString())
+                  val ram = field(layout, "RAM GB (fake)", store.ram(i).toString())
+                  val storage = field(layout, "Storage GB (fake)", store.storage(i).toString())
+                  AlertDialog.Builder(this)
+                      .setTitle("${store.name(i)} \u00b7 fingerprint settings")
+                      .setView(layout)
+                      .setPositiveButton("Save") { _, _ ->
+                          store.set(
+                              i,
+                              name.text.toString().ifBlank { "T${i + 1}" },
+                              url.text.toString().ifBlank { "https://www.google.com" },
+                              ua.text.toString().ifBlank { store.defaultUa(i) },
+                              cores.text.toString().toIntOrNull() ?: 8,
+                              ram.text.toString().toIntOrNull() ?: 8,
+                              storage.text.toString().toIntOrNull() ?: 256
                           )
+                          statusViews[i]?.text = statusText(i)
                       }
-                  }
+                      .setNegativeButton("Cancel", null)
+                      .show()
+              }
 
-                  override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-                      for (k in 0 until childCount) {
-                          val q = rectFor(k, r - l, b - t)
-                          getChildAt(k).layout(q[0], q[1], q[2], q[3])
+              private fun field(layout: LinearLayout, label: String, value: String): EditText {
+                  layout.addView(TextView(this).apply { text = label; setTextColor(Color.rgb(70, 50, 120)); textSize = 13f })
+                  val e = EditText(this).apply { setText(value); setTextColor(Color.BLACK) }
+                  layout.addView(e)
+                  return e
+              }
+
+              private fun showVault() {
+                  val info = StringBuilder()
+                  for (i in 0 until 4) {
+                      info.append("${store.name(i)}: ${fmtSize(dirSize(ProfileContext.profileDir(this, i)))}\n")
+                  }
+                  info.append("\nExtension JS: ${if (ExtLoader.js(this) != null) "loaded" else "none"}")
+                  info.append("\nExtension CSS: ${if (ExtLoader.css(this) != null) "loaded" else "none"}")
+                  AlertDialog.Builder(this).setTitle("Vault").setMessage(info.toString()).setPositiveButton("OK", null).show()
+              }
+
+              private fun dirSize(f: File): Long {
+                  if (!f.exists()) return 0
+                  return f.walkBottomUp().filter { it.isFile }.map { it.length() }.sum()
+              }
+
+              private fun fmtSize(bytes: Long): String = when {
+                  bytes >= 1 shl 20 -> "%.1f MB".format(bytes / 1048576.0)
+                  bytes >= 1 shl 10 -> "%.1f KB".format(bytes / 1024.0)
+                  else -> "$bytes B"
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/example/multibrowser/ProfileStore.kt <<'EOF'
+          package com.example.multibrowser
+
+          import android.content.Context
+
+          class ProfileStore(context: Context) {
+
+              private val prefs = context.getSharedPreferences("profiles", Context.MODE_PRIVATE)
+
+              fun name(i: Int) = prefs.getString("p${i}_name", "T${i + 1}") ?: "T${i + 1}"
+              fun url(i: Int) = prefs.getString("p${i}_url", "https://www.google.com") ?: "https://www.google.com"
+              fun ua(i: Int) = prefs.getString("p${i}_ua", defaultUa(i)) ?: defaultUa(i)
+              fun cores(i: Int) = prefs.getInt("p${i}_cores", 8)
+              fun ram(i: Int) = prefs.getInt("p${i}_ram", 8)
+              fun storage(i: Int) = prefs.getInt("p${i}_storage", 256)
+
+              fun set(i: Int, name: String, url: String, ua: String, cores: Int, ram: Int, storage: Int) {
+                  prefs.edit()
+                      .putString("p${i}_name", name)
+                      .putString("p${i}_url", url)
+                      .putString("p${i}_ua", ua)
+                      .putInt("p${i}_cores", cores)
+                      .putInt("p${i}_ram", ram)
+                      .putInt("p${i}_storage", storage)
+                      .apply()
+              }
+
+              fun defaultUa(i: Int): String {
+                  val models = listOf("Pixel 8", "SM-S911B", "2211133G", "CPH2451")
+                  val android = listOf("14", "13", "12", "11")
+                  return "Mozilla/5.0 (Linux; Android ${android[i % 4]}; ${models[i % 4]}) " +
+                          "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/example/multibrowser/ProfileContext.kt <<'EOF'
+          package com.example.multibrowser
+
+          import android.content.Context
+          import android.content.ContextWrapper
+          import android.database.sqlite.SQLiteDatabase
+          import java.io.File
+
+          class ProfileContext(base: Context, index: Int) : ContextWrapper(base) {
+
+              private val profileRoot: File = profileDir(base, index)
+
+              init {
+                  profileRoot.mkdirs()
+              }
+
+              override fun getDataDir(): File = profileRoot
+
+              override fun getFilesDir(): File = File(profileRoot, "files").apply { mkdirs() }
+
+              override fun getCacheDir(): File = File(profileRoot, "cache").apply { mkdirs() }
+
+              override fun getCodeCacheDir(): File = File(profileRoot, "code_cache").apply { mkdirs() }
+
+              override fun getNoBackupFilesDir(): File = File(profileRoot, "no_backup").apply { mkdirs() }
+
+              override fun getDir(name: String?, mode: Int): File = File(profileRoot, "app_$name").apply { mkdirs() }
+
+              override fun getDatabasePath(name: String): File =
+                  File(File(profileRoot, "databases").apply { mkdirs() }, name)
+
+              override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?): SQLiteDatabase =
+                  SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory)
+
+              companion object {
+                  fun profileDir(context: Context, index: Int): File =
+                      File(context.filesDir.parentFile, "profile_$index")
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/example/multibrowser/ExtLoader.kt <<'EOF'
+          package com.example.multibrowser
+
+          import android.content.Context
+          import java.io.File
+          import java.util.zip.ZipInputStream
+
+          object ExtLoader {
+
+              fun saveZip(context: Context, input: java.io.InputStream): Pair<Boolean, String> {
+                  val outDir = File(context.filesDir, "extensions").apply { mkdirs() }
+                  var js = false
+                  var css = false
+                  ZipInputStream(input.buffered()).use { zis ->
+                      var entry = zis.nextEntry
+                      while (entry != null) {
+                          if (!entry.isDirectory) {
+                              val simple = File(entry.name).name.lowercase()
+                              if (simple == "extension.js" || simple == "extension.css") {
+                                  File(outDir, simple).outputStream().use { zis.copyTo(it) }
+                                  if (simple == "extension.js") js = true else css = true
+                              }
+                          }
+                          zis.closeEntry()
+                          entry = zis.nextEntry
                       }
                   }
+                  return Pair(js || css, "JS:${if (js) "ok" else "no"} CSS:${if (css) "ok" else "no"}")
+              }
+
+              fun js(context: Context): String? =
+                  File(context.filesDir, "extensions/extension.js").takeIf { it.exists() }?.readText()
+
+              fun css(context: Context): String? =
+                  File(context.filesDir, "extensions/extension.css").takeIf { it.exists() }?.readText()
+          }
+          EOF
+          cat > app/src/main/java/com/example/multibrowser/BrowserActivity.kt <<'EOF'
+          package com.example.multibrowser
+
+          import android.graphics.Color
+          import android.os.Bundle
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import androidx.appcompat.app.AppCompatActivity
+          import org.json.JSONObject
+
+          class BrowserActivity : AppCompatActivity() {
+
+              private lateinit var webView: WebView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val index = intent.getIntExtra("profile", 0)
+                  val store = ProfileStore(this)
+
+                  webView = WebView(ProfileContext(this, index))
+                  webView.setBackgroundColor(Color.BLACK)
+                  webView.settings.apply {
+                      javaScriptEnabled = true
+                      domStorageEnabled = true
+                      userAgentString = store.ua(index)
+                  }
+                  webView.webViewClient = object : WebViewClient() {
+                      override fun onPageFinished(view: WebView, url: String?) {
+                          view.evaluateJavascript(fingerprintJs(store, index), null)
+                          injectExtension(view)
+                      }
+                  }
+                  setContentView(webView)
+                  webView.loadUrl(store.url(index))
+              }
+
+              private fun injectExtension(view: WebView) {
+                  ExtLoader.js(this)?.let { view.evaluateJavascript(it, null) }
+                  ExtLoader.css(this)?.let { css ->
+                      val js = "var s=document.createElement('style');" +
+                              "s.textContent=" + JSONObject.quote(css) + ";" +
+                              "document.head.appendChild(s);"
+                      view.evaluateJavascript(js, null)
+                  }
+              }
+
+              private fun fingerprintJs(store: ProfileStore, i: Int): String {
+                  val quota = store.storage(i) * 1024L * 1024L * 1024L
+                  return """
+                  (function(){
+                    try{Object.defineProperty(navigator,'hardwareConcurrency',{get:function(){return ${store.cores(i)};}});}catch(e){}
+                    try{Object.defineProperty(navigator,'deviceMemory',{get:function(){return ${store.ram(i)};}});}catch(e){}
+                    try{StorageManager.prototype.estimate=function(){return Promise.resolve({quota:${quota},usage:1048576});};}catch(e){}
+                  })();
+                  """.trimIndent()
               }
 
               @Deprecated("Deprecated in Java")
               override fun onBackPressed() {
-                  val w = webs[focused]
-                  when {
-                      w.canGoBack() -> w.goBack()
-                      maximized >= 0 -> toggleMax(maximized)
-                      else -> super.onBackPressed()
-                  }
-              }
-
-              override fun onDestroy() {
-                  for (w in webs) w.destroy()
-                  super.onDestroy()
+                  if (::webView.isInitialized && webView.canGoBack()) webView.goBack() else super.onBackPressed()
               }
           }
           EOF
 
-      - name: Build APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build with Gradle
+        run: gradle assembleDebug --stacktrace
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: QuadBrowser-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: MultiBrowserPro-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
