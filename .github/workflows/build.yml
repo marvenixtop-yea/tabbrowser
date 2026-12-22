@@ -1,566 +1,479 @@
-name: Build Multi Browser Pro APK
-
+name: Build Auto Clicker APK
 on:
   workflow_dispatch:
-  push:
-    branches: [ main ]
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
-
+          java-version: 17
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
-
+          gradle-version: 8.7
       - name: Create project files
         run: |
-          mkdir -p app/src/main/java/com/example/multibrowser
-          cat > settings.gradle <<'EOF'
+          mkdir -p app app/src/main app/src/main/java/com/example/clicker app/src/main/res/values app/src/main/res/xml
+          cat > settings.gradle.kts << 'EOF'
           pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
           }
           dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
+              repositories { google(); mavenCentral() }
           }
-          rootProject.name = "MultiBrowserPro"
-          include ':app'
+          rootProject.name = "AutoClicker"
+          include(":app")
           EOF
-          cat > build.gradle <<'EOF'
+          cat > build.gradle.kts << 'EOF'
           plugins {
-              id 'com.android.application' version '8.5.2' apply false
-              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
           }
           EOF
-          cat > gradle.properties <<'EOF'
+          cat > gradle.properties << 'EOF'
           android.useAndroidX=true
-          android.nonTransitiveRClass=true
           org.gradle.jvmargs=-Xmx2g
           EOF
-          cat > app/build.gradle <<'EOF'
+          cat > app/build.gradle.kts << 'EOF'
           plugins {
-              id 'com.android.application'
-              id 'org.jetbrains.kotlin.android'
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
           }
           android {
-              namespace 'com.example.multibrowser'
-              compileSdk 34
+              namespace = "com.example.clicker"
+              compileSdk = 34
               defaultConfig {
-                  applicationId "com.example.multibrowser"
-                  minSdk 24
-                  targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
-              }
-              buildTypes {
-                  release {
-                      minifyEnabled false
-                  }
+                  applicationId = "com.example.clicker"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
               }
               compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
               }
-              kotlinOptions {
-                  jvmTarget = '17'
-              }
-          }
-          dependencies {
-              implementation 'androidx.appcompat:appcompat:1.7.0'
-              implementation 'androidx.webkit:webkit:1.12.1'
+              kotlinOptions { jvmTarget = "17" }
           }
           EOF
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
+          cat > app/src/main/AndroidManifest.xml << 'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET" />
               <application
-                  android:label="Multi Browser Pro"
-                  android:theme="@style/Theme.AppCompat.NoActionBar"
-                  android:usesCleartextTraffic="false"
-                  android:supportsRtl="true">
-                  <activity android:name=".MainActivity" android:exported="true">
+                  android:label="@string/app_name"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
                       <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
-                  <activity android:name=".BrowserActivity" android:exported="false" />
+                  <service
+                      android:name=".ClickService"
+                      android:exported="true"
+                      android:label="@string/app_name"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService"/>
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config"/>
+                  </service>
               </application>
           </manifest>
           EOF
-          cat > app/src/main/java/com/example/multibrowser/MainActivity.kt <<'EOF'
-          package com.example.multibrowser
+          cat > app/src/main/res/values/strings.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Auto Clicker</string>
+              <string name="svc_desc">Lets Auto Clicker tap the screen for you.</string>
+          </resources>
+          EOF
+          cat > app/src/main/res/xml/accessibility_service_config.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true"
+              android:notificationTimeout="100"
+              android:description="@string/svc_desc" />
+          EOF
+          cat > app/src/main/java/com/example/clicker/ClickService.kt << 'EOF'
+          package com.example.clicker
 
-          import android.app.AlertDialog
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.Path
+          import android.graphics.PixelFormat
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+
+          class ClickService : AccessibilityService() {
+              companion object {
+                  var instance: ClickService? = null
+              }
+
+              private val handler = Handler(Looper.getMainLooper())
+              private var wm: WindowManager? = null
+              private var target: View? = null
+              private var targetLp: WindowManager.LayoutParams? = null
+              private var panel: View? = null
+              private var startBtn: Button? = null
+              private var running = false
+              private var count = 0
+              private var interval = 500L
+              private var maxClicks = 0
+
+              private val tick = object : Runnable {
+                  override fun run() {
+                      if (!running) return
+                      clickOnce()
+                      count++
+                      if (maxClicks > 0 && count >= maxClicks) {
+                          stopClicking()
+                          return
+                      }
+                      startBtn?.text = "Stop ($count)"
+                      handler.postDelayed(this, interval)
+                  }
+              }
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  instance = this
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+
+              override fun onInterrupt() {}
+
+              override fun onUnbind(intent: Intent?): Boolean {
+                  hideOverlay()
+                  instance = null
+                  return super.onUnbind(intent)
+              }
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun params(w: Int, h: Int, x: Int, y: Int): WindowManager.LayoutParams {
+                  val p = WindowManager.LayoutParams(
+                      w, h,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  p.gravity = Gravity.TOP or Gravity.START
+                  p.x = x
+                  p.y = y
+                  return p
+              }
+
+              private fun makeDraggable(handle: View, moving: View, lp: WindowManager.LayoutParams) {
+                  var sx = 0f
+                  var sy = 0f
+                  var ox = 0
+                  var oy = 0
+                  handle.setOnTouchListener { _, e ->
+                      if (e.action == MotionEvent.ACTION_DOWN) {
+                          sx = e.rawX
+                          sy = e.rawY
+                          ox = lp.x
+                          oy = lp.y
+                      } else if (e.action == MotionEvent.ACTION_MOVE) {
+                          lp.x = ox + (e.rawX - sx).toInt()
+                          lp.y = oy + (e.rawY - sy).toInt()
+                          wm?.updateViewLayout(moving, lp)
+                      }
+                      true
+                  }
+              }
+
+              fun showOverlay() {
+                  if (target != null) return
+                  val w = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  wm = w
+
+                  // Red target circle: drag it to the place you want to tap
+                  val size = dp(64)
+                  val t = TextView(this)
+                  t.text = "+"
+                  t.gravity = Gravity.CENTER
+                  t.textSize = 28f
+                  t.setTextColor(Color.WHITE)
+                  val g = GradientDrawable()
+                  g.shape = GradientDrawable.OVAL
+                  g.setColor(Color.parseColor("#88FF3B30"))
+                  g.setStroke(dp(3), Color.WHITE)
+                  t.background = g
+                  val tl = params(size, size, dp(150), dp(300))
+                  w.addView(t, tl)
+                  makeDraggable(t, t, tl)
+                  target = t
+                  targetLp = tl
+
+                  // Control panel
+                  val pl = LinearLayout(this)
+                  pl.orientation = LinearLayout.HORIZONTAL
+                  pl.gravity = Gravity.CENTER_VERTICAL
+                  val pg = GradientDrawable()
+                  pg.setColor(Color.parseColor("#E6151622"))
+                  pg.cornerRadius = dp(14).toFloat()
+                  pl.background = pg
+                  pl.setPadding(dp(8), dp(6), dp(8), dp(6))
+
+                  val handle = TextView(this)
+                  handle.text = "☰"
+                  handle.textSize = 22f
+                  handle.setTextColor(Color.WHITE)
+                  handle.setPadding(dp(10), dp(4), dp(14), dp(4))
+                  pl.addView(handle)
+
+                  val sb = Button(this)
+                  sb.text = "Start"
+                  sb.isAllCaps = false
+                  sb.textSize = 13f
+                  sb.setOnClickListener { toggle() }
+                  startBtn = sb
+                  pl.addView(sb)
+
+                  val cb = Button(this)
+                  cb.text = "Close"
+                  cb.isAllCaps = false
+                  cb.textSize = 13f
+                  cb.setOnClickListener { hideOverlay() }
+                  pl.addView(cb)
+
+                  val pp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, dp(20), dp(80))
+                  w.addView(pl, pp)
+                  makeDraggable(handle, pl, pp)
+                  panel = pl
+              }
+
+              fun hideOverlay() {
+                  stopClicking()
+                  val w = wm
+                  val t = target
+                  val p = panel
+                  if (w != null) {
+                      if (t != null) w.removeView(t)
+                      if (p != null) w.removeView(p)
+                  }
+                  target = null
+                  targetLp = null
+                  panel = null
+                  startBtn = null
+              }
+
+              private fun toggle() {
+                  if (running) stopClicking() else startClicking()
+              }
+
+              private fun startClicking() {
+                  val sp = getSharedPreferences("cfg", Context.MODE_PRIVATE)
+                  interval = maxOf(30, sp.getInt("interval", 500)).toLong()
+                  maxClicks = sp.getInt("max", 0)
+                  count = 0
+                  running = true
+                  val t = target
+                  val tl = targetLp
+                  if (t != null && tl != null) {
+                      tl.flags = tl.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                      wm?.updateViewLayout(t, tl)
+                  }
+                  startBtn?.text = "Stop"
+                  handler.post(tick)
+              }
+
+              private fun stopClicking() {
+                  running = false
+                  handler.removeCallbacks(tick)
+                  val t = target
+                  val tl = targetLp
+                  if (t != null && tl != null) {
+                      tl.flags = tl.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                      wm?.updateViewLayout(t, tl)
+                  }
+                  startBtn?.text = "Start"
+              }
+
+              private fun clickOnce() {
+                  val t = target ?: return
+                  val loc = IntArray(2)
+                  t.getLocationOnScreen(loc)
+                  val x = loc[0] + t.width / 2f
+                  val y = loc[1] + t.height / 2f
+                  val path = Path()
+                  path.moveTo(x, y)
+                  val g = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, 20))
+                      .build()
+                  dispatchGesture(g, null, null)
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/example/clicker/MainActivity.kt << 'EOF'
+          package com.example.clicker
+
+          import android.app.Activity
           import android.content.Intent
           import android.graphics.Color
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
-          import android.net.Uri
           import android.os.Bundle
-          import android.view.Gravity
-          import android.view.View
-          import android.webkit.CookieManager
-          import android.webkit.WebStorage
-          import android.widget.EditText
-          import android.widget.GridLayout
-          import android.widget.LinearLayout
-          import android.widget.ScrollView
-          import android.widget.TextView
-          import android.widget.Toast
-          import androidx.activity.result.contract.ActivityResultContracts
-          import androidx.appcompat.app.AppCompatActivity
-          import java.io.File
+          import android.provider.Settings
+          import android.text.InputType
+          import android.widget.*
 
-          class MainActivity : AppCompatActivity() {
+          class MainActivity : Activity() {
+              private lateinit var status: TextView
+              private lateinit var intervalBox: EditText
+              private lateinit var maxBox: EditText
 
-              private lateinit var store: ProfileStore
-              private val statusViews = arrayOfNulls<TextView>(4)
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-              private val pickZip = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-                  uri ?: return@registerForActivityResult
-                  runCatching {
-                      contentResolver.openInputStream(uri)?.use { input ->
-                          val (ok, info) = ExtLoader.saveZip(this, input)
-                          Toast.makeText(this, if (ok) "Extension loaded ($info)" else "No extension.js / extension.css found in zip", Toast.LENGTH_LONG).show()
-                      }
-                  }.onFailure {
-                      Toast.makeText(this, "Failed: ${it.message}", Toast.LENGTH_LONG).show()
-                  }
+              private fun btn(t: String, color: Int, f: () -> Unit): Button {
+                  val b = Button(this)
+                  b.text = t
+                  b.isAllCaps = false
+                  b.setTextColor(Color.WHITE)
+                  b.textSize = 15f
+                  val g = GradientDrawable()
+                  g.setColor(color)
+                  g.cornerRadius = dp(14).toFloat()
+                  b.background = g
+                  b.setOnClickListener { f() }
+                  val lp = LinearLayout.LayoutParams(-1, dp(52))
+                  lp.setMargins(0, dp(6), 0, dp(6))
+                  b.layoutParams = lp
+                  return b
               }
 
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  store = ProfileStore(this)
-                  setContentView(ScrollView(this).apply { addView(buildUi()) })
+              private fun label(t: String): TextView {
+                  val v = TextView(this)
+                  v.text = t
+                  v.textSize = 14f
+                  v.setTextColor(Color.parseColor("#B8BCD6"))
+                  v.setPadding(0, dp(12), 0, dp(4))
+                  return v
               }
 
-              // ---------- UI helpers ----------
-              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-              private fun space(h: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(h)) }
-
-              private fun dot(color: Int) = View(this).apply {
-                  layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply { rightMargin = dp(7) }
-                  background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
-              }
-
-              private fun chip(text: String, textColor: Int, strokeColor: Int) = TextView(this).apply {
-                  this.text = text
-                  setTextColor(textColor)
-                  textSize = 12f
-                  typeface = Typeface.DEFAULT_BOLD
-                  gravity = Gravity.CENTER
-                  background = GradientDrawable().apply {
-                      cornerRadius = dp(12).toFloat()
-                      setColor(Color.argb(28, Color.red(strokeColor), Color.green(strokeColor), Color.blue(strokeColor)))
-                      setStroke(dp(1), strokeColor)
-                  }
-                  setPadding(dp(10), dp(4), dp(10), dp(4))
-              }
-
-              // ---------- main UI ----------
-              private fun buildUi(): View {
-                  val bg = Color.rgb(11, 15, 26)
-                  val cardBg = Color.rgb(22, 27, 46)
-                  val purple = Color.rgb(168, 130, 255)
-                  val green = Color.rgb(0, 230, 160)
-                  val orange = Color.rgb(255, 150, 80)
-                  val muted = Color.rgb(140, 150, 170)
-
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setBackgroundColor(bg)
-                      setPadding(dp(16), dp(16), dp(16), dp(8))
-                  }
-
-                  // header
-                  val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                  header.addView(dot(purple))
-                  header.addView(TextView(this).apply {
-                      text = "MULTI BROWSER PRO"
-                      textSize = 20f
-                      typeface = Typeface.DEFAULT_BOLD
-                      setTextColor(purple)
-                  })
-                  header.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-                  header.addView(chip("● READY", green, green))
-                  root.addView(header)
-                  root.addView(space(12))
-
-                  // 4 profile cards
-                  val grid = GridLayout(this).apply { columnCount = 2 }
-                  for (i in 0 until 4) grid.addView(profileCard(i, cardBg, green, orange, purple, muted))
-                  root.addView(grid)
-                  root.addView(space(12))
-
-                  // start automation
-                  val start = TextView(this).apply {
-                      text = "\u25b6   Start Automation"
-                      setTextColor(Color.WHITE)
-                      textSize = 17f
-                      typeface = Typeface.DEFAULT_BOLD
-                      gravity = Gravity.CENTER
-                      background = GradientDrawable(
-                          GradientDrawable.Orientation.LEFT_RIGHT,
-                          intArrayOf(Color.rgb(150, 90, 255), Color.rgb(80, 130, 255), Color.rgb(255, 120, 60))
-                      ).apply { cornerRadius = dp(16).toFloat() }
-                      setOnClickListener {
-                          Toast.makeText(this@MainActivity, "Automation engine not included in this build", Toast.LENGTH_SHORT).show()
-                      }
-                  }
-                  root.addView(start, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54)))
-                  root.addView(space(14))
-
-                  // bottom tabs
-                  val tabs = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER
-                      setBackgroundColor(Color.rgb(16, 20, 36))
-                      setPadding(0, dp(10), 0, dp(10))
-                  }
-                  fun tab(label: String, onClick: () -> Unit) = TextView(this).apply {
-                      text = label
-                      textSize = 13f
-                      setTextColor(purple)
-                      gravity = Gravity.CENTER
-                      setOnClickListener { onClick() }
-                  }
-                  tabs.addView(tab("\u229e\nBrowser") { Toast.makeText(this, "You are on the Browser tab", Toast.LENGTH_SHORT).show() },
-                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                  tabs.addView(tab("\u25a4\nVault") { showVault() },
-                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                  tabs.addView(tab("\ud83e\udd9e\nExtensions") { pickZip.launch(arrayOf("application/zip", "application/octet-stream")) },
-                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                  root.addView(tabs)
-                  return root
-              }
-
-              private fun profileCard(i: Int, cardBg: Int, green: Int, orange: Int, purple: Int, muted: Int): View {
-                  val card = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(dp(12), dp(10), dp(12), dp(10))
-                      background = GradientDrawable().apply {
-                          cornerRadius = dp(14).toFloat()
-                          setColor(cardBg)
-                          setStroke(dp(1), Color.argb(90, 120, 110, 180))
-                      }
-                      layoutParams = GridLayout.LayoutParams().apply {
-                          width = 0
-                          height = GridLayout.LayoutParams.WRAP_CONTENT
-                          columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                          rightMargin = dp(6); leftMargin = dp(6); topMargin = dp(6); bottomMargin = dp(6)
-                      }
-                  }
-                  val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                  top.addView(dot(green))
-                  top.addView(TextView(this).apply {
-                      text = store.name(i); textSize = 15f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-                  })
-                  top.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-                  val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                  val runBtn = chip("Run", green, green).apply {
-                      setOnClickListener {
-                          startActivity(Intent(this@MainActivity, BrowserActivity::class.java).putExtra("profile", i))
-                      }
-                  }
-                  val wipeBtn = chip("Wipe", orange, orange).apply { setOnClickListener { confirmWipe(i) } }
-                  val zoomBtn = chip("Zoom", purple, purple).apply { setOnClickListener { editProfile(i) } }
-                  for (b in listOf(runBtn, wipeBtn, zoomBtn)) {
-                      b.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(4) }
-                      btnRow.addView(b)
-                  }
-                  top.addView(btnRow)
-                  card.addView(top)
-                  card.addView(space(10))
-                  val status = TextView(this).apply { textSize = 12f; setTextColor(muted); text = statusText(i) }
-                  statusViews[i] = status
-                  card.addView(status)
-                  return card
-              }
-
-              // ---------- actions ----------
-              private fun statusText(i: Int): String {
-                  val size = dirSize(ProfileContext.profileDir(this, i))
-                  return "${store.name(i)} ready\n" +
-                          "${store.cores(i)} CPU \u00b7 ${store.ram(i)}GB RAM \u00b7 ${store.storage(i)}GB\n" +
-                          "Data: ${fmtSize(size)}"
-              }
-
-              private fun confirmWipe(i: Int) {
-                  AlertDialog.Builder(this)
-                      .setTitle("Clear ${store.name(i)} data?")
-                      .setMessage("This profile's cache, files and web data will be deleted permanently.")
-                      .setPositiveButton("Wipe") { _, _ -> wipe(i) }
-                      .setNegativeButton("Cancel", null)
-                      .show()
-              }
-
-              private fun wipe(i: Int) {
-                  val dir = ProfileContext.profileDir(this, i)
-                  dir.deleteRecursively()
-                  dir.mkdirs()
-                  WebStorage.getInstance().deleteAllData()
-                  CookieManager.getInstance().removeAllCookies(null)
-                  statusViews[i]?.text = statusText(i)
-                  Toast.makeText(this, "${store.name(i)} wiped", Toast.LENGTH_SHORT).show()
-              }
-
-              private fun editProfile(i: Int) {
-                  val layout = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(dp(20), dp(8), dp(20), 0)
-                  }
-                  val name = field(layout, "Profile name", store.name(i))
-                  val url = field(layout, "Start URL", store.url(i))
-                  val ua = field(layout, "User-Agent (device model)", store.ua(i))
-                  val cores = field(layout, "CPU cores (fake)", store.cores(i).toString())
-                  val ram = field(layout, "RAM GB (fake)", store.ram(i).toString())
-                  val storage = field(layout, "Storage GB (fake)", store.storage(i).toString())
-                  AlertDialog.Builder(this)
-                      .setTitle("${store.name(i)} \u00b7 fingerprint settings")
-                      .setView(layout)
-                      .setPositiveButton("Save") { _, _ ->
-                          store.set(
-                              i,
-                              name.text.toString().ifBlank { "T${i + 1}" },
-                              url.text.toString().ifBlank { "https://www.google.com" },
-                              ua.text.toString().ifBlank { store.defaultUa(i) },
-                              cores.text.toString().toIntOrNull() ?: 8,
-                              ram.text.toString().toIntOrNull() ?: 8,
-                              storage.text.toString().toIntOrNull() ?: 256
-                          )
-                          statusViews[i]?.text = statusText(i)
-                      }
-                      .setNegativeButton("Cancel", null)
-                      .show()
-              }
-
-              private fun field(layout: LinearLayout, label: String, value: String): EditText {
-                  layout.addView(TextView(this).apply { text = label; setTextColor(Color.rgb(70, 50, 120)); textSize = 13f })
-                  val e = EditText(this).apply { setText(value); setTextColor(Color.BLACK) }
-                  layout.addView(e)
+              private fun field(def: String): EditText {
+                  val e = EditText(this)
+                  e.setText(def)
+                  e.inputType = InputType.TYPE_CLASS_NUMBER
+                  e.setTextColor(Color.WHITE)
+                  e.textSize = 16f
+                  val g = GradientDrawable()
+                  g.setColor(Color.parseColor("#2A2D45"))
+                  g.cornerRadius = dp(12).toFloat()
+                  e.background = g
+                  e.setPadding(dp(14), dp(10), dp(14), dp(10))
                   return e
               }
 
-              private fun showVault() {
-                  val info = StringBuilder()
-                  for (i in 0 until 4) {
-                      info.append("${store.name(i)}: ${fmtSize(dirSize(ProfileContext.profileDir(this, i)))}\n")
-                  }
-                  info.append("\nExtension JS: ${if (ExtLoader.js(this) != null) "loaded" else "none"}")
-                  info.append("\nExtension CSS: ${if (ExtLoader.css(this) != null) "loaded" else "none"}")
-                  AlertDialog.Builder(this).setTitle("Vault").setMessage(info.toString()).setPositiveButton("OK", null).show()
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  window.statusBarColor = Color.parseColor("#0B0D17")
+                  val sv = ScrollView(this)
+                  sv.setBackgroundColor(Color.parseColor("#0B0D17"))
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setPadding(dp(18), dp(18), dp(18), dp(18))
+                  sv.addView(root)
+
+                  val title = TextView(this)
+                  title.text = "AUTO CLICKER"
+                  title.textSize = 26f
+                  title.setTypeface(null, Typeface.BOLD)
+                  title.setTextColor(Color.parseColor("#B38CFF"))
+                  root.addView(title)
+
+                  status = TextView(this)
+                  status.textSize = 15f
+                  status.setPadding(0, dp(8), 0, dp(8))
+                  root.addView(status)
+
+                  root.addView(btn("1. Open Accessibility Settings", Color.parseColor("#3B82F6")) {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  })
+
+                  root.addView(label("Click every (milliseconds). 1000 = 1 second"))
+                  intervalBox = field("500")
+                  root.addView(intervalBox)
+
+                  root.addView(label("Stop after how many clicks? (0 = never stop)"))
+                  maxBox = field("0")
+                  root.addView(maxBox)
+
+                  root.addView(btn("2. Show floating clicker", Color.parseColor("#A855F7")) { showClicker() })
+                  root.addView(btn("Hide floating clicker", Color.parseColor("#2A2D45")) {
+                      ClickService.instance?.hideOverlay()
+                  })
+
+                  val help = TextView(this)
+                  help.text = "How to use:\n" +
+                      "• Turn on Auto Clicker in Accessibility settings.\n" +
+                      "• Press Show floating clicker.\n" +
+                      "• Open any app. Drag the red + circle to the spot you want to tap.\n" +
+                      "• Press Start on the small panel. Press Stop to stop.\n" +
+                      "• Drag the panel by the ☰ icon."
+                  help.textSize = 13f
+                  help.setTextColor(Color.parseColor("#B8BCD6"))
+                  help.setPadding(0, dp(16), 0, 0)
+                  root.addView(help)
+
+                  setContentView(sv)
               }
 
-              private fun dirSize(f: File): Long {
-                  if (!f.exists()) return 0
-                  return f.walkBottomUp().filter { it.isFile }.map { it.length() }.sum()
-              }
-
-              private fun fmtSize(bytes: Long): String = when {
-                  bytes >= 1 shl 20 -> "%.1f MB".format(bytes / 1048576.0)
-                  bytes >= 1 shl 10 -> "%.1f KB".format(bytes / 1024.0)
-                  else -> "$bytes B"
-              }
-          }
-          EOF
-          cat > app/src/main/java/com/example/multibrowser/ProfileStore.kt <<'EOF'
-          package com.example.multibrowser
-
-          import android.content.Context
-
-          class ProfileStore(context: Context) {
-
-              private val prefs = context.getSharedPreferences("profiles", Context.MODE_PRIVATE)
-
-              fun name(i: Int) = prefs.getString("p${i}_name", "T${i + 1}") ?: "T${i + 1}"
-              fun url(i: Int) = prefs.getString("p${i}_url", "https://www.google.com") ?: "https://www.google.com"
-              fun ua(i: Int) = prefs.getString("p${i}_ua", defaultUa(i)) ?: defaultUa(i)
-              fun cores(i: Int) = prefs.getInt("p${i}_cores", 8)
-              fun ram(i: Int) = prefs.getInt("p${i}_ram", 8)
-              fun storage(i: Int) = prefs.getInt("p${i}_storage", 256)
-
-              fun set(i: Int, name: String, url: String, ua: String, cores: Int, ram: Int, storage: Int) {
-                  prefs.edit()
-                      .putString("p${i}_name", name)
-                      .putString("p${i}_url", url)
-                      .putString("p${i}_ua", ua)
-                      .putInt("p${i}_cores", cores)
-                      .putInt("p${i}_ram", ram)
-                      .putInt("p${i}_storage", storage)
-                      .apply()
-              }
-
-              fun defaultUa(i: Int): String {
-                  val models = listOf("Pixel 8", "SM-S911B", "2211133G", "CPH2451")
-                  val android = listOf("14", "13", "12", "11")
-                  return "Mozilla/5.0 (Linux; Android ${android[i % 4]}; ${models[i % 4]}) " +
-                          "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-              }
-          }
-          EOF
-          cat > app/src/main/java/com/example/multibrowser/ProfileContext.kt <<'EOF'
-          package com.example.multibrowser
-
-          import android.content.Context
-          import android.content.ContextWrapper
-          import android.database.sqlite.SQLiteDatabase
-          import java.io.File
-
-          class ProfileContext(base: Context, index: Int) : ContextWrapper(base) {
-
-              private val profileRoot: File = profileDir(base, index)
-
-              init {
-                  profileRoot.mkdirs()
-              }
-
-              override fun getDataDir(): File = profileRoot
-
-              override fun getFilesDir(): File = File(profileRoot, "files").apply { mkdirs() }
-
-              override fun getCacheDir(): File = File(profileRoot, "cache").apply { mkdirs() }
-
-              override fun getCodeCacheDir(): File = File(profileRoot, "code_cache").apply { mkdirs() }
-
-              override fun getNoBackupFilesDir(): File = File(profileRoot, "no_backup").apply { mkdirs() }
-
-              override fun getDir(name: String?, mode: Int): File = File(profileRoot, "app_$name").apply { mkdirs() }
-
-              override fun getDatabasePath(name: String): File =
-                  File(File(profileRoot, "databases").apply { mkdirs() }, name)
-
-              override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?): SQLiteDatabase =
-                  SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory)
-
-              companion object {
-                  fun profileDir(context: Context, index: Int): File =
-                      File(context.filesDir.parentFile, "profile_$index")
-              }
-          }
-          EOF
-          cat > app/src/main/java/com/example/multibrowser/ExtLoader.kt <<'EOF'
-          package com.example.multibrowser
-
-          import android.content.Context
-          import java.io.File
-          import java.util.zip.ZipInputStream
-
-          object ExtLoader {
-
-              fun saveZip(context: Context, input: java.io.InputStream): Pair<Boolean, String> {
-                  val outDir = File(context.filesDir, "extensions").apply { mkdirs() }
-                  var js = false
-                  var css = false
-                  ZipInputStream(input.buffered()).use { zis ->
-                      var entry = zis.nextEntry
-                      while (entry != null) {
-                          if (!entry.isDirectory) {
-                              val simple = File(entry.name).name.lowercase()
-                              if (simple == "extension.js" || simple == "extension.css") {
-                                  File(outDir, simple).outputStream().use { zis.copyTo(it) }
-                                  if (simple == "extension.js") js = true else css = true
-                              }
-                          }
-                          zis.closeEntry()
-                          entry = zis.nextEntry
-                      }
-                  }
-                  return Pair(js || css, "JS:${if (js) "ok" else "no"} CSS:${if (css) "ok" else "no"}")
-              }
-
-              fun js(context: Context): String? =
-                  File(context.filesDir, "extensions/extension.js").takeIf { it.exists() }?.readText()
-
-              fun css(context: Context): String? =
-                  File(context.filesDir, "extensions/extension.css").takeIf { it.exists() }?.readText()
-          }
-          EOF
-          cat > app/src/main/java/com/example/multibrowser/BrowserActivity.kt <<'EOF'
-          package com.example.multibrowser
-
-          import android.graphics.Color
-          import android.os.Bundle
-          import android.webkit.WebView
-          import android.webkit.WebViewClient
-          import androidx.appcompat.app.AppCompatActivity
-          import org.json.JSONObject
-
-          class BrowserActivity : AppCompatActivity() {
-
-              private lateinit var webView: WebView
-
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  val index = intent.getIntExtra("profile", 0)
-                  val store = ProfileStore(this)
-
-                  webView = WebView(ProfileContext(this, index))
-                  webView.setBackgroundColor(Color.BLACK)
-                  webView.settings.apply {
-                      javaScriptEnabled = true
-                      domStorageEnabled = true
-                      userAgentString = store.ua(index)
-                  }
-                  webView.webViewClient = object : WebViewClient() {
-                      override fun onPageFinished(view: WebView, url: String?) {
-                          view.evaluateJavascript(fingerprintJs(store, index), null)
-                          injectExtension(view)
-                      }
-                  }
-                  setContentView(webView)
-                  webView.loadUrl(store.url(index))
-              }
-
-              private fun injectExtension(view: WebView) {
-                  ExtLoader.js(this)?.let { view.evaluateJavascript(it, null) }
-                  ExtLoader.css(this)?.let { css ->
-                      val js = "var s=document.createElement('style');" +
-                              "s.textContent=" + JSONObject.quote(css) + ";" +
-                              "document.head.appendChild(s);"
-                      view.evaluateJavascript(js, null)
+              override fun onResume() {
+                  super.onResume()
+                  if (ClickService.instance != null) {
+                      status.text = "Accessibility: ON ✓"
+                      status.setTextColor(Color.parseColor("#1FBF8F"))
+                  } else {
+                      status.text = "Accessibility: OFF ✗ (do step 1)"
+                      status.setTextColor(Color.parseColor("#FF6B6B"))
                   }
               }
 
-              private fun fingerprintJs(store: ProfileStore, i: Int): String {
-                  val quota = store.storage(i) * 1024L * 1024L * 1024L
-                  return """
-                  (function(){
-                    try{Object.defineProperty(navigator,'hardwareConcurrency',{get:function(){return ${store.cores(i)};}});}catch(e){}
-                    try{Object.defineProperty(navigator,'deviceMemory',{get:function(){return ${store.ram(i)};}});}catch(e){}
-                    try{StorageManager.prototype.estimate=function(){return Promise.resolve({quota:${quota},usage:1048576});};}catch(e){}
-                  })();
-                  """.trimIndent()
-              }
-
-              @Deprecated("Deprecated in Java")
-              override fun onBackPressed() {
-                  if (::webView.isInitialized && webView.canGoBack()) webView.goBack() else super.onBackPressed()
+              private fun showClicker() {
+                  val iv = intervalBox.text.toString().toIntOrNull() ?: 500
+                  val mx = maxBox.text.toString().toIntOrNull() ?: 0
+                  getSharedPreferences("cfg", MODE_PRIVATE).edit()
+                      .putInt("interval", iv).putInt("max", mx).apply()
+                  val s = ClickService.instance
+                  if (s == null) {
+                      Toast.makeText(this, "Turn on Auto Clicker in Accessibility first", Toast.LENGTH_LONG).show()
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  } else {
+                      s.showOverlay()
+                      Toast.makeText(this, "Floating clicker is on. Open any app.", Toast.LENGTH_LONG).show()
+                      moveTaskToBack(true)
+                  }
               }
           }
           EOF
-
-      - name: Build with Gradle
-        run: gradle assembleDebug --stacktrace
-
+      - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: MultiBrowserPro-debug-apk
+          name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
